@@ -57,7 +57,7 @@ def build_date_row(d):
     quarter = (d.month - 1) // 3 + 1
     month = d.month
     is_holiday = d in holidays
-    is_weekend = d.weekday() >= 6
+    is_weekend = d.weekday() >= 5
     row = (date_key, full_date, day_name, year, quarter, month, is_holiday, is_weekend)
     return row
 
