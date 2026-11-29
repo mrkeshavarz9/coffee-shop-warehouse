@@ -1,8 +1,10 @@
 # Coffee Shop Sales Warehouse
 
+[![tests](https://github.com/mrkeshavarz9/coffee-shop-warehouse/actions/workflows/tests.yml/badge.svg)](https://github.com/mrkeshavarz9/coffee-shop-warehouse/actions/workflows/tests.yml)
+
 A small data warehouse for a fictional chain of coffee shops in Sydney, Australia. ☕
 
-Sales data is modelled as a **star schema** in **PostgreSQL**, loaded with Python ETL scripts, transformed and tested with **dbt**, orchestrated every day by **Apache Airflow**, and a daily report is delivered to **AWS S3**. The goal of the project is to practise the full lifecycle of a data warehouse: designing the model first, then building, loading, transforming, testing, scheduling and querying it.
+Sales data is modelled as a **star schema** in **PostgreSQL**, loaded with Python ETL scripts, transformed and tested with **dbt**, orchestrated every day by **Apache Airflow**, and a daily report is delivered to **AWS S3**. The Python code is covered by **pytest** unit tests that run automatically on every push with **GitHub Actions**. The goal of the project is to practise the full lifecycle of a data warehouse: designing the model first, then building, loading, transforming, testing, scheduling and querying it.
 
 Because there is no real coffee shop behind this project, a year of realistic sales (2025) is **generated with Python** using a fixed random seed, so every run produces exactly the same data.
 
@@ -15,6 +17,7 @@ Because there is no real coffee shop behind this project, a year of realistic sa
 - **Apache Airflow 3** (official Docker Compose setup) for scheduling and orchestration
 - **AWS S3** (via `boto3`) for daily report files
 - **Python**: `psycopg2` (loading), `SQLAlchemy` + `pandas` (analysis and export), `python-dotenv` (secrets and settings)
+- **pytest** for unit tests, and **GitHub Actions** for continuous integration (CI)
 - **SQL**: joins across the star schema, aggregation, normalisation
 - **Git / GitHub**
 
@@ -127,6 +130,35 @@ Shared code:
 
 ---
 
+## Testing and CI
+
+Two kinds of tests protect the project, each guarding a different door:
+
+| | dbt data tests | pytest unit tests |
+|---|---|---|
+| **What they check** | the **data** (keys, references, allowed values) | the **Python code** (calculations and guards) |
+| **When they run** | every night, inside `dbt_build` in Airflow | on every `git push`, in GitHub Actions |
+| **What they catch** | bad data coming in | mistakes in the code itself |
+
+### Unit tests (`tests/`)
+
+- **Date rows** — `build_date_row(day)` is tested with `@pytest.mark.parametrize` for a weekday holiday (Christmas), a Saturday and a Sunday. The Saturday case also protects the leading zeros in `date_key` (`20250104`): without them, two different days could get the same key and one would be silently dropped by `ON CONFLICT DO NOTHING`.
+- **Unknown dimension guard** — `load_dimension("pizza", None)` must raise `ValueError`. The guard is checked with `pytest.raises`; `None` is passed instead of a database cursor because the guard fires before any database work.
+
+To make the code testable without a database, the calculations were refactored out of the database code:
+
+- `build_date_row(day)` contains only the date calculations, and returns one row of `dim_date`.
+- `load_dimension(choice, cur)` contains the choice between the four dimensions.
+- The database connection and `sys.argv` are behind `if __name__ == "__main__":`, so importing the module in a test never connects to PostgreSQL.
+
+After each refactor, the script was also run directly (`python load_dimensions.py dates`) to confirm it still behaves exactly as before.
+
+### Continuous integration (`.github/workflows/tests.yml`)
+
+On every push, GitHub Actions starts a clean Linux machine, checks out the code, installs Python 3.13 and the packages in `requirements.txt`, and runs `pytest`. A failed run marks the commit red and sends an email. The workflow was checked by deliberately breaking the weekend rule (`weekday() >= 6`): CI turned red on the Saturday test, then green again after the fix.
+
+---
+
 ## Design decisions
 
 ### Data model and loading
@@ -196,7 +228,7 @@ A second lesson came out of this query: a fact table only records events that ha
 
 ## Setup
 
-Requirements: Docker Desktop, Python 3 with `psycopg2-binary`, `python-dotenv`, `pandas`, `sqlalchemy` and `boto3`, a separate Python environment with `dbt-core` and `dbt-postgres` 1.11, and an AWS account with an S3 bucket and an IAM user that can write to it.
+Requirements: Docker Desktop, Python 3 with the packages in `requirements.txt` (`pip install -r requirements.txt`), a separate Python environment with `dbt-core` and `dbt-postgres` 1.11, and an AWS account with an S3 bucket and an IAM user that can write to it.
 
 ### 1. Database
 
@@ -246,6 +278,14 @@ python export_report.py 2026-11-16
 
 The S3 bucket name is set in `export_report.py`; change it to your own bucket.
 
+To run the unit tests (no database needed):
+
+```bash
+pytest -v
+```
+
+`pytest.ini` tells pytest to look only in `tests/` and to import modules from the project folder.
+
 ### 3. Airflow
 
 ```bash
@@ -289,6 +329,13 @@ coffee-shop-warehouse/
 ├── export_report.py           # daily revenue report → S3
 ├── .env.example               # template for database and AWS settings
 ├── .gitignore
+├── requirements.txt           # Python packages (used by CI and for setup)
+├── pytest.ini                 # pytest settings: testpaths and pythonpath
+├── tests/
+│   └── test_load_dimensions.py  # unit tests for date rows and the dimension guard
+├── .github/
+│   └── workflows/
+│       └── tests.yml          # GitHub Actions: run pytest on every push
 ├── coffee_dbt/
 │   ├── dbt_project.yml        # materialization per folder
 │   ├── profiles.yml           # connection via environment variables (no secrets)
@@ -310,7 +357,7 @@ coffee-shop-warehouse/
 
 - Replace the full refresh with an **incremental** fact load that uses the Airflow run date
 - Run dbt on a **cloud data warehouse** (BigQuery or Snowflake)
-- Add **pytest** tests for the Python scripts and run them in **GitHub Actions** (CI)
+- Add more unit tests (for example the amount calculation in `load_facts.py`) and run `dbt build` against a test database in CI
 - Restrict the IAM policy to this one bucket instead of all of S3
 - Set a proper `FERNET_KEY` for Airflow and build a custom Airflow image instead of installing packages at start-up
 - Send an alert (for example email) when a task fails after all retries
