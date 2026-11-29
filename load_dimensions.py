@@ -102,20 +102,24 @@ def load_dates(cur):
     """, date_rows)
 
 
+def load_dimension(choice, cur):
+    if choice == "products":
+         load_products(cur)
+    elif choice == "stores":
+         load_stores(cur)
+    elif choice == "customers":
+         load_customers(cur)
+    elif choice == "dates":
+         load_dates(cur)
+    else:
+        raise ValueError (f"Unknown dimension: {choice}")
+   
+
 if __name__ == "__main__":
     conn = get_connection()
     cur = conn.cursor()
     choice = sys.argv[1]
-    if choice == "products":
-     load_products(cur)
-    elif choice == "stores":
-     load_stores(cur)
-    elif choice == "customers":
-     load_customers(cur)
-    elif choice == "dates":
-     load_dates(cur)
-    else:
-        raise ValueError (f"Unknown dimension: {choice}")
+    load_dimension(choice, cur)
 
     conn.commit()
     cur.close()
